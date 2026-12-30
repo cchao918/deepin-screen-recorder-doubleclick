@@ -1,0 +1,69 @@
+--- a/src/screenshot/platform/treeland/treelandmaskoverlayhost.cpp	2026-12-08 21:19:11.000000000 +0800
++++ b/src/screenshot/platform/treeland/treelandmaskoverlayhost.cpp	2026-12-31 07:07:05.050874093 +0800
+@@ -422,8 +422,16 @@
+         });
+         connect(window, &TreelandMaskWindow::pointerDoubleClicked,
+                 this, [this](const QPoint &globalPos) {
+-            if (m_annotationEditor && m_selection.contains(globalPos))
+-                m_annotationEditor->beginInlineEdit(globalPos);
++            if (!m_selection.contains(globalPos))
++                return;
++            if (m_annotationEditor
++                    && m_annotationEditor->beginInlineEdit(globalPos)) {
++                return;
++            }
++            if (!m_annotationToolActive && !m_recordModeActive && !m_scrollActive
++                    && m_finalized) {
++                emit selectionDoubleClicked();
++            }
+         });
+         connect(window, &TreelandMaskWindow::selectionMoveRequested,
+                 this, [this](const QPoint &delta) {
+--- a/src/screenshot/ports/iscreenshotoverlayhost.h	2026-12-08 21:19:11.000000000 +0800
++++ b/src/screenshot/ports/iscreenshotoverlayhost.h	2026-12-31 07:07:05.275873960 +0800
+@@ -122,6 +122,7 @@
+     void selectionSizeChangeRequested(int width, int height, qreal pixelScale);
+     void selectionRatioChangeRequested(int width, int height);
+     void roundedCornerRadiusChanged(int radius);
++    void selectionDoubleClicked();
+     void confirmRequested();
+     void copyRequested();
+     void pinRequested();
+--- a/src/screenshot/session/screenshotsessioncontroller.h	2026-12-08 21:19:11.000000000 +0800
++++ b/src/screenshot/session/screenshotsessioncontroller.h	2026-12-31 07:07:05.462873850 +0800
+@@ -91,6 +91,7 @@
+     void onPointerReleased(const QPoint &globalPos);
+     void onSelectionMoveRequested(const QPoint &delta);
+     void onSelectionResizeRequested(Qt::Key key, Qt::KeyboardModifiers modifiers);
++    void onSelectionDoubleClicked();
+     void onSelectionSizeChangeRequested(int width, int height, qreal pixelScale);
+     void onSelectionRatioChangeRequested(int width, int height);
+     void onRoundedCornerRadiusChanged(int radius);
+--- a/src/screenshot/session/screenshotsessioncontroller.cpp	2026-12-08 21:19:11.000000000 +0800
++++ b/src/screenshot/session/screenshotsessioncontroller.cpp	2026-12-31 07:07:10.120870914 +0800
+@@ -208,6 +208,8 @@
+             this, &ScreenshotSessionController::onConfirmRequested);
+     connect(m_overlay, &IScreenshotOverlayHost::copyRequested,
+             this, &ScreenshotSessionController::onCopyRequested);
++    connect(m_overlay, &IScreenshotOverlayHost::selectionDoubleClicked,
++            this, &ScreenshotSessionController::onSelectionDoubleClicked);
+     connect(m_overlay, &IScreenshotOverlayHost::pinRequested,
+             this, &ScreenshotSessionController::onPinRequested);
+     connect(m_overlay, &IScreenshotOverlayHost::ocrRequested,
+@@ -1353,6 +1355,16 @@
+     });
+ }
+ 
++void ScreenshotSessionController::onSelectionDoubleClicked()
++{
++    // Match X11 MainWindow::mouseDblClickEF: a path-bound launch saves,
++    // otherwise the double click confirms the capture to the clipboard.
++    if (!m_request.outputPath.isEmpty())
++        onConfirmRequested();
++    else
++        onCopyRequested();
++}
++
+ void ScreenshotSessionController::setRecordingState(bool recording)
+ {
+     if (m_recordingStateActive == recording)
