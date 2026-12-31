@@ -1,5 +1,5 @@
---- a/src/screenshot/platform/treeland/treelandmaskoverlayhost.cpp	2026-12-08 21:19:11.000000000 +0800
-+++ b/src/screenshot/platform/treeland/treelandmaskoverlayhost.cpp	2026-12-31 07:07:05.050874093 +0800
+--- a/src/screenshot/platform/treeland/treelandmaskoverlayhost.cpp
++++ b/src/screenshot/platform/treeland/treelandmaskoverlayhost.cpp
 @@ -422,8 +422,16 @@
          });
          connect(window, &TreelandMaskWindow::pointerDoubleClicked,
@@ -19,8 +19,8 @@
          });
          connect(window, &TreelandMaskWindow::selectionMoveRequested,
                  this, [this](const QPoint &delta) {
---- a/src/screenshot/ports/iscreenshotoverlayhost.h	2026-12-08 21:19:11.000000000 +0800
-+++ b/src/screenshot/ports/iscreenshotoverlayhost.h	2026-12-31 07:07:05.275873960 +0800
+--- a/src/screenshot/ports/iscreenshotoverlayhost.h
++++ b/src/screenshot/ports/iscreenshotoverlayhost.h
 @@ -122,6 +122,7 @@
      void selectionSizeChangeRequested(int width, int height, qreal pixelScale);
      void selectionRatioChangeRequested(int width, int height);
@@ -29,8 +29,8 @@
      void confirmRequested();
      void copyRequested();
      void pinRequested();
---- a/src/screenshot/session/screenshotsessioncontroller.h	2026-12-08 21:19:11.000000000 +0800
-+++ b/src/screenshot/session/screenshotsessioncontroller.h	2026-12-31 07:07:05.462873850 +0800
+--- a/src/screenshot/session/screenshotsessioncontroller.h
++++ b/src/screenshot/session/screenshotsessioncontroller.h
 @@ -91,6 +91,7 @@
      void onPointerReleased(const QPoint &globalPos);
      void onSelectionMoveRequested(const QPoint &delta);
@@ -39,8 +39,8 @@
      void onSelectionSizeChangeRequested(int width, int height, qreal pixelScale);
      void onSelectionRatioChangeRequested(int width, int height);
      void onRoundedCornerRadiusChanged(int radius);
---- a/src/screenshot/session/screenshotsessioncontroller.cpp	2026-12-08 21:19:11.000000000 +0800
-+++ b/src/screenshot/session/screenshotsessioncontroller.cpp	2026-12-31 07:07:10.120870914 +0800
+--- a/src/screenshot/session/screenshotsessioncontroller.cpp
++++ b/src/screenshot/session/screenshotsessioncontroller.cpp
 @@ -208,6 +208,8 @@
              this, &ScreenshotSessionController::onConfirmRequested);
      connect(m_overlay, &IScreenshotOverlayHost::copyRequested,
@@ -67,3 +67,52 @@
  void ScreenshotSessionController::setRecordingState(bool recording)
  {
      if (m_recordingStateActive == recording)
+@@ -1456,6 +1468,17 @@
+         return;
+     }
+ 
++    // Hide the overlay as soon as the clipboard copy reaches its waiting
++    // phase (the nested event loop in waitForClipboardHandoff), instead of
++    // keeping the frozen screen covered until the clipboard daemon finishes
++    // caching and handing the image back.
++    if (m_overlay) {
++        QTimer::singleShot(0, this, [this] {
++            if (m_overlay)
++                m_overlay->close();
++        });
++    }
++
+     QString error;
+     if (!m_resultSink->copy(result, &error)) {
+         fail(error);
+--- a/src/screenshot/export/localscreenshotresultsink.cpp
++++ b/src/screenshot/export/localscreenshotresultsink.cpp
+@@ -427,7 +427,8 @@
+     // 会话，否则 Wayland 数据源会随进程退出而失效。
+     QByteArray png;
+     QBuffer buffer(&png);
+-    if (!buffer.open(QIODevice::WriteOnly) || !decorated.image.save(&buffer, "PNG")) {
++    if (!buffer.open(QIODevice::WriteOnly)
++            || !decorated.image.save(&buffer, "PNG", 75)) {
+         if (error)
+             *error = QStringLiteral("截图编码为 PNG 失败");
+         return false;
+@@ -644,12 +645,13 @@
+                 QString::fromLatin1(CLIPBOARD_INTERFACE),
+                 QStringLiteral("dataReborned"));
+         message << data;
+-        const QDBusMessage reply = QDBusConnection::sessionBus().call(
+-                message, QDBus::Block, 3000);
+-        m_clipboardRebornSucceeded = reply.type() != QDBusMessage::ErrorMessage;
++        // Send without waiting for the daemon's reply: taking ownership makes
++        // the daemon process the image again synchronously, which otherwise
++        // stalls the UI/process exit for several hundred milliseconds.
++        const bool sent = QDBusConnection::sessionBus().send(message);
++        m_clipboardRebornSucceeded = sent;
+         if (!m_clipboardRebornSucceeded) {
+-            m_clipboardRebornError = QStringLiteral("剪贴板服务重新接管失败：%1")
+-                    .arg(reply.errorMessage());
++            m_clipboardRebornError = QStringLiteral("剪贴板服务重新接管失败：消息发送失败");
+             qWarning() << m_clipboardRebornError;
+         }
+     }
